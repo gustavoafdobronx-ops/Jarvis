@@ -182,5 +182,5 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         tts.shutdown()
         super.onDestroy()
-    
+    }
 }
