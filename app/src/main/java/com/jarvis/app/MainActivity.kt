@@ -11,15 +11,19 @@ import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.SpannableString
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.*
 import java.text.Normalizer
@@ -34,9 +38,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var input: EditText
     private lateinit var reactor: ReactorView
     private lateinit var status: TextView
+    private lateinit var curtain: View
     private val cyan = Color.parseColor("#3de0ff")
     private val soft = Color.parseColor("#d8f6ff")
     private val dim = Color.parseColor("#9be9ff")
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val restart = Runnable { startRec() }
+    private val nameRx = Regex("j[aáà]rv[ie]s?", RegexOption.IGNORE_CASE)
+    private var awake = false
+    private var loopOn = false
+    private var speaking = false
+    private var askedMic = false
 
     private fun box(fill: Int, stroke: Int, radius: Float): GradientDrawable {
         val g = GradientDrawable()
@@ -48,6 +61,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val d = resources.displayMetrics.density
         val p = (16 * d).toInt()
 
@@ -101,11 +115,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         input.setOnEditorActionListener { _, _, _ -> send(); true }
         row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
 
-        row.addView(btn("🎤", d) { listen() })
+        row.addView(btn("🎤", d) { if (!loopOn) startLoop() })
         row.addView(btn("➤", d) { send() })
         root.addView(row)
 
-        setContentView(root)
+        // cortina preta por cima de tudo (tela de espera)
+        val frame = FrameLayout(this)
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+        curtain = View(this)
+        curtain.setBackgroundColor(Color.BLACK)
+        curtain.isClickable = true
+        frame.addView(curtain, FrameLayout.LayoutParams(-1, -1))
+
+        setContentView(frame)
         tts = TextToSpeech(this, this)
     }
 
@@ -132,21 +154,38 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             } catch (e: Exception) {
             }
         }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (!loopOn) startLoop()
+        } else if (!askedMic) {
+            askedMic = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        }
     }
 
     override fun onStop() {
         super.onStop()
         OverlayService.bubble?.visibility = View.VISIBLE
+        loopOn = false
+        handler.removeCallbacks(restart)
+        sr?.cancel()
     }
 
     override fun onInit(s: Int) {
         if (s == TextToSpeech.SUCCESS) {
             tts.language = Locale("pt", "BR")
+            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) { speaking = true }
+                override fun onDone(id: String?) {
+                    handler.post { speaking = false; scheduleRestart(300) }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) {
+                    handler.post { speaking = false; scheduleRestart(300) }
+                }
+            })
             ttsReady = true
         }
-        say("Online, senhor. Posso abrir qualquer app, ligar a lanterna, abrir o Wi-Fi e pesquisar. Toque no microfone e fale.")
         if (!Settings.canDrawOverlays(this)) {
-            say("Para ficar flutuando na tela, ative o Jarvis na lista de sobreposição.")
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
     }
@@ -160,16 +199,53 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun say(t: String) {
         add("JARVIS ▸ $t", cyan)
-        if (ttsReady) tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "j")
+        sr?.cancel()
+        if (ttsReady) {
+            speaking = true
+            tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "j")
+        } else {
+            scheduleRestart(300)
+        }
     }
 
     private fun norm(s: String): String =
         Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
+    private fun hhmm() = java.text.SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(java.util.Date())
+
     private fun send() {
         val t = input.text.toString().trim()
         input.setText("")
-        if (t.isNotEmpty()) handle(t)
+        if (t.isNotEmpty()) {
+            if (!awake) wake()
+            handle(t)
+        }
+    }
+
+    // ---------- acordar / dormir ----------
+    private fun wake() {
+        awake = true
+        curtain.animate().setStartDelay(0).alpha(0f).setDuration(1200)
+            .withEndAction { curtain.visibility = View.GONE }.start()
+        say("Bem-vindo de volta, Senhor Stark. Agora são ${hhmm()}.")
+    }
+
+    private fun sleep() {
+        awake = false
+        say("Entrando em modo de espera, Senhor Stark.")
+        curtain.visibility = View.VISIBLE
+        curtain.animate().setStartDelay(2500).alpha(1f).setDuration(1200).start()
+    }
+
+    // ---------- o que foi ouvido ----------
+    private fun onHeard(raw: String) {
+        if (!awake) {
+            if (nameRx.containsMatchIn(raw) || norm(raw).contains("acorda nene")) wake()
+            return
+        }
+        val m = nameRx.find(raw) ?: return        // só reage se chamarem "Jarvis"
+        val cmd = raw.substring(m.range.last + 1).trim { it in " ,.!?" }
+        if (cmd.isEmpty()) say("Pois não, Senhor Stark?") else handle(cmd)
     }
 
     private fun handle(raw: String) {
@@ -177,6 +253,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val t = norm(raw)
         try {
             when {
+                t == "oi" || t == "ola" || t.startsWith("e ai") ->
+                    say("Olá, Senhor Stark. Em que posso ajudar?")
+                t.contains("bom dia") || t.contains("boa tarde") || t.contains("boa noite") ->
+                    say("${raw.trim().replaceFirstChar { it.uppercase() }}, Senhor Stark.")
+                t.contains("dormir") || t.contains("modo de espera") || t.contains("hibernar") -> sleep()
                 t.contains("lanterna") -> torch(!(t.contains("apag") || t.contains("desl")))
                 t.contains("wifi") || t.contains("wi-fi") -> {
                     say("Abrindo as configurações de Wi-Fi.")
@@ -190,7 +271,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val name = t.substringAfter(" ").removePrefix("o ").removePrefix("a ").trim()
                     openApp(name)
                 }
-                t.contains("hora") -> say("Agora são " + java.text.SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(java.util.Date()))
+                t.contains("hora") -> say("Agora são ${hhmm()}, Senhor Stark.")
                 t.contains("data") || t.contains("que dia") ->
                     say("Hoje é " + java.text.SimpleDateFormat("EEEE, d 'de' MMMM", Locale("pt", "BR")).format(java.util.Date()))
                 t.startsWith("pesquis") || t.startsWith("busca") -> {
@@ -198,10 +279,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     say("Pesquisando $q")
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
                 }
-                else -> say("Ainda não sei fazer isso, senhor. Tente: abrir TikTok, ligar lanterna, wifi, pesquisar algo.")
+                else -> say("Ainda não sei fazer isso, Senhor Stark.")
             }
         } catch (e: Exception) {
-            say("Não consegui executar isso.")
+            say("Não consegui executar isso, Senhor Stark.")
         }
     }
 
@@ -214,7 +295,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun openApp(name: String) {
         val key = name.replace(" ", "")
         if (key.isEmpty()) {
-            say("Qual app, senhor?")
+            say("Qual app, Senhor Stark?")
             return
         }
         val pm = packageManager
@@ -231,13 +312,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun listen() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            return
-        }
+    // ---------- escuta contínua ----------
+    private fun startLoop() {
+        loopOn = true
+        startRec()
+    }
+
+    private fun scheduleRestart(ms: Long) {
+        handler.removeCallbacks(restart)
+        handler.postDelayed(restart, ms)
+    }
+
+    private fun startRec() {
+        if (!loopOn) return
+        if (speaking) { scheduleRestart(500); return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            say("Reconhecimento de voz indisponível. Use o teclado.")
+            status.text = "SEM RECONHECIMENTO DE VOZ"
             return
         }
         sr?.destroy()
@@ -245,11 +335,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onResults(r: Bundle?) {
                 setListening(false)
-                r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { handle(it) }
+                r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onHeard(it) }
+                scheduleRestart(300)
             }
             override fun onError(e: Int) {
                 setListening(false)
-                say("Não entendi. Toque no microfone e tente de novo.")
+                scheduleRestart(if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1000 else 400)
             }
             override fun onReadyForSpeech(p: Bundle?) { setListening(true) }
             override fun onBeginningOfSpeech() {}
@@ -272,10 +363,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(code, perms, res)
-        if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) listen()
+        if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) startLoop()
     }
 
     override fun onDestroy() {
+        loopOn = false
+        handler.removeCallbacks(restart)
         sr?.destroy()
         tts.shutdown()
         super.onDestroy()
