@@ -19,20 +19,34 @@ class GlobeActivity : Activity() {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
   #g { position: fixed; left: 0; top: 0; right: 0; bottom: 0; }
   #t { position: fixed; left: 0; right: 0; bottom: 28px; text-align: center;
        color: #7fd8ee; font: 11px monospace; letter-spacing: 2px; opacity: 0.85; }
+  #map { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 5;
+         display: none; opacity: 0; transition: opacity 0.4s; background: #00080d; }
+  .leaflet-tile-pane { filter: sepia(1) hue-rotate(165deg) saturate(2.5) brightness(1.15); }
+  .leaflet-container { background: #00080d; font: 10px monospace; }
+  #back { position: fixed; left: 12px; top: 52px; z-index: 10; display: none;
+          color: #3de0ff; border: 1px solid #3de0ff; background: rgba(0,12,24,0.7);
+          font: 13px monospace; letter-spacing: 2px; padding: 8px 14px; border-radius: 20px; }
 </style>
 </head>
 <body>
 <div id="g"></div>
-<div id="t">ARRASTE PARA GIRAR · PINCE PARA ZOOM · AFASTE PARA VER O SOL E A LUA</div>
+<div id="map"></div>
+<div id="back">&#9664; GLOBO</div>
+<div id="t">ARRASTE PARA GIRAR · PINCE PARA ZOOM · APROXIME PARA ABRIR O MAPA</div>
 <script src="https://cdn.jsdelivr.net/npm/globe.gl"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script>
   var BLUE = '#3de0ff';
   var el = document.getElementById('g');
+  var mapEl = document.getElementById('map');
+  var backEl = document.getElementById('back');
+
   var world = Globe()(el)
     .backgroundColor('rgba(0,0,0,0)')
     .showAtmosphere(true)
@@ -122,8 +136,56 @@ class GlobeActivity : Activity() {
     }
   }, 100);
 
+  // ---- Mapa (abre quando chega bem perto do globo) ----
+  var map = null;
+  var mapOpen = false;
+
+  function openMap(lat, lng) {
+    if (mapOpen) { return; }
+    mapOpen = true;
+    ctl.autoRotate = false;
+    if (!map) {
+      map = L.map('map', { zoomControl: false, minZoom: 3, worldCopyJump: true });
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {
+        subdomains: 'abcd',
+        maxZoom: 18,
+        attribution: '© OpenStreetMap · © CARTO'
+      }).addTo(map);
+      map.on('zoomend', function () {
+        if (mapOpen && map.getZoom() <= 3) { closeMap(); }
+      });
+    }
+    mapEl.style.display = 'block';
+    map.invalidateSize();
+    map.setView([lat, lng], 5, { animate: false });
+    setTimeout(function () { mapEl.style.opacity = '1'; }, 30);
+    backEl.style.display = 'block';
+    if (world.pauseAnimation) { world.pauseAnimation(); }
+  }
+
+  function closeMap() {
+    if (!mapOpen) { return; }
+    mapOpen = false;
+    var c = map.getCenter();
+    mapEl.style.opacity = '0';
+    backEl.style.display = 'none';
+    setTimeout(function () { if (!mapOpen) { mapEl.style.display = 'none'; } }, 400);
+    if (world.resumeAnimation) { world.resumeAnimation(); }
+    world.pointOfView({ lat: c.lat, lng: c.lng, altitude: 1.0 }, 0);
+    ctl.autoRotate = true;
+  }
+
+  backEl.addEventListener('click', closeMap);
+
+  ctl.addEventListener('change', function () {
+    if (mapOpen) { return; }
+    var pov = world.pointOfView();
+    if (pov && pov.altitude < 0.3) { openMap(pov.lat, pov.lng); }
+  });
+
   window.addEventListener('resize', function () {
     world.width(window.innerWidth).height(window.innerHeight);
+    if (map) { map.invalidateSize(); }
   });
 </script>
 </body>
