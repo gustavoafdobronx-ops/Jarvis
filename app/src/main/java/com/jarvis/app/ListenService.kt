@@ -31,7 +31,6 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var awake = false
-    private var errShown = false
     private var running = false
     private lateinit var audioManager: AudioManager
     private val h = Handler(Looper.getMainLooper())
@@ -88,11 +87,9 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             listen()
         }
         if (i?.action == "WAKE") {
-            // Botão do microfone: escuta direto, sem precisar das palmas
             awake = true
-            errShown = false
-            h.postDelayed({ awake = false }, 12000)
-            again(300)
+            h.postDelayed({ awake = false }, 8000)
+            again(100)
         }
         return START_STICKY
     }
@@ -264,14 +261,6 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
                 }
             }
             override fun onError(e: Int) {
-                val normal = e == SpeechRecognizer.ERROR_NO_MATCH ||
-                    e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                    e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                if (awake && !normal && !errShown) {
-                    errShown = true
-                    val msg = onMessage
-                    if (msg != null) h.post { msg(false, "Erro no microfone, código $e.") }
-                }
                 again(if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1500 else 400)
             }
             override fun onReadyForSpeech(p: Bundle?) {}
