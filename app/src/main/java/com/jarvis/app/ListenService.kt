@@ -31,6 +31,11 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private val h = Handler(Looper.getMainLooper())
     private val restart = Runnable { listen() }
 
+    companion object {
+        @Volatile
+        var onWake: (() -> Unit)? = null
+    }
+
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
@@ -53,11 +58,11 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             tts = TextToSpeech(this, this)
             listen()
         }
-                if (i?.action == "WAKE") {
+        if (i?.action == "WAKE") {
             awake = true
             h.postDelayed({ awake = false }, 8000)
             again(100)
-                }
+        }
         return START_STICKY
     }
 
@@ -102,6 +107,12 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                val hook = onWake
+                if (t != null && hook != null && Brain.isWake(t)) {
+                    h.post { hook() }
+                    again(1500)
+                    return
+                }
                 if (t != null && (awake || Brain.isWake(t))) handle(t) else again(300)
             }
             override fun onError(e: Int) {
