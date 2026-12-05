@@ -60,14 +60,14 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         // ===== AJUSTES DAS PALMAS =====
         // Sensibilidade: número MENOR = mais sensível (pega palma mais fraca).
         // Número MAIOR = só palma bem forte. Vai de 0 a 32767.
-        const val CLAP_MIN = 6000
+        const val CLAP_MIN = 12000
 
         // Tempo entre a 1ª e a 2ª palma (em milissegundos)
         const val CLAP_GAP_MIN = 150L
         const val CLAP_GAP_MAX = 900L
 
         // Quanto tempo ele espera você falar "Jarvis" depois das palmas
-        const val ARMED_MS = 15000L
+        const val ARMED_MS = 10000L
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -77,7 +77,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(ch, "Jarvis ouvindo", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, ch)
-            .setContentTitle("Jarvis ouvindo")
+            .setContentTitle ("Jarvis ouvindo")
             .setContentText("Bata 2 palmas e diga: Jarvis")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
