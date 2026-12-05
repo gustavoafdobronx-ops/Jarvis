@@ -47,6 +47,9 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     // Depois das 2 palmas, o Jarvis fica "armado" por um tempo esperando a frase
     private var armedUntil = 0L
 
+    // Depois da frase, espera o scan do rosto terminar antes de ouvir comandos
+    private var waitingFace = false
+
     companion object {
         @Volatile
         var onWake: (() -> Unit)? = null
@@ -64,7 +67,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         const val CLAP_GAP_MAX = 900L
 
         // Quanto tempo ele espera você falar "Jarvis" depois das palmas
-        const val ARMED_MS = 30000L
+        const val ARMED_MS = 15000L
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -90,7 +93,8 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             listen()
         }
         if (i?.action == "WAKE") {
-            // Botão do microfone: escuta direto, sem precisar das palmas
+            // Botão do microfone ou rosto liberado: escuta direto, sem precisar das palmas
+            waitingFace = false
             awake = true
             errShown = false
             errCount = 0
@@ -240,11 +244,10 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
 
     private fun onDoubleClap() {
         if (!running) return
+        // Só arma: a interface e o scan só abrem depois da frase "Jarvis"
         armedUntil = System.currentTimeMillis() + ARMED_MS
         reactorActive(true)
-        val wake = onWake
-        if (wake != null) wake()
-        again(1200)
+        listen()
     }
 
     // =====================================================================
@@ -252,6 +255,8 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     // =====================================================================
     private fun listen() {
         if (!running) return
+        // Esperando o scan do rosto: não liga o reconhecimento de voz agora
+        if (waitingFace) return
         val armed = System.currentTimeMillis() < armedUntil
         // Sem palmas e sem conversa em andamento: fica só esperando as 2 palmas
         if (!armed && !awake) {
@@ -269,11 +274,19 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 errCount = 0
-                val dbg = onMessage
-                if (dbg != null) h.post { dbg(false, "ouvi: $t") }
                 if (t != null && (awake || Brain.isWake(t))) {
                     armedUntil = 0L
                     val wake = onWake
+                    if (!awake && wake != null) {
+                        // Frase de acordar: abre o scan e espera o rosto antes de ouvir comandos
+                        waitingFace = true
+                        h.postDelayed({
+                            if (waitingFace) {
+                                waitingFace = false
+                                again(300)
+                            }
+                        }, 15000)
+                    }
                     if (wake != null) h.post { wake() }
                     val msg = onMessage
                     if (msg != null) h.post { msg(true, t) }
@@ -288,11 +301,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
                 val normal = e == SpeechRecognizer.ERROR_NO_MATCH ||
                     e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                     e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                if (!normal) {
-                    errCount++
-                    val dbg2 = onMessage
-                    if (dbg2 != null) h.post { dbg2(false, "erro de voz: $e") }
-                }
+                if (!normal) errCount++
                 // Só avisa na tela se o erro se repetir várias vezes seguidas
                 if (awake && errCount >= 3 && !errShown) {
                     errShown = true
@@ -330,8 +339,8 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         Brain.runAsync(this, text) { reply ->
             val msg = onMessage
             if (msg != null) msg(false, reply)
-            awake = reply.startsWith("Às suas ordens") ||
-                reply.startsWith("Bom dia") || reply.startsWith("Boa tarde") || reply.startsWith("Boa noite")
+            awake = !waitingFace && (reply.startsWith("Às suas ordens") ||
+                reply.startsWith("Bom dia") || reply.startsWith("Boa tarde") || reply.startsWith("Boa noite"))
             if (awake) h.postDelayed({ awake = false }, 8000)
             if (ttsReady) {
                 tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "j")
