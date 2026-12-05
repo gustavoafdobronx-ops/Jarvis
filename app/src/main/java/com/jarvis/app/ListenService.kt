@@ -53,6 +53,11 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             tts = TextToSpeech(this, this)
             listen()
         }
+                if (i?.action == "WAKE") {
+            awake = true
+            h.postDelayed({ awake = false }, 8000)
+            again(100)
+                }
         return START_STICKY
     }
 
