@@ -133,7 +133,8 @@ object Brain {
         val question = raw.replace(Regex("(?i)jarvis[,.!?]*"), "").trim()
         return try {
             when {
-                t.isEmpty() || t == "o papai chegou" -> "Às suas ordens, senhor Stark."
+                norm(raw).contains("papai chegou") -> briefing(ctx)
+                t.isEmpty() -> "Às suas ordens, senhor Stark."
                 t.contains("bom dia") || t.contains("boa tarde") || t.contains("boa noite") ||
                     t.contains("resumo") || t.contains("briefing") -> briefing(ctx)
                 t.contains("clima") || t.contains("previsao") || t.contains("chover") ||

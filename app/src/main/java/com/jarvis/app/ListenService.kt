@@ -34,6 +34,9 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     companion object {
         @Volatile
         var onWake: (() -> Unit)? = null
+
+        @Volatile
+        var onMessage: ((Boolean, String) -> Unit)? = null
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -107,13 +110,15 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                val hook = onWake
-                if (t != null && hook != null && Brain.isWake(t)) {
-                    h.post { hook() }
-                    again(1500)
-                    return
+                if (t != null && (awake || Brain.isWake(t))) {
+                    val wake = onWake
+                    if (wake != null) h.post { wake() }
+                    val msg = onMessage
+                    if (msg != null) h.post { msg(true, t) }
+                    handle(t)
+                } else {
+                    again(300)
                 }
-                if (t != null && (awake || Brain.isWake(t))) handle(t) else again(300)
             }
             override fun onError(e: Int) {
                 again(if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1500 else 400)
@@ -139,7 +144,10 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private fun handle(text: String) {
         reactorActive(true)
         Brain.runAsync(this, text) { reply ->
-            awake = reply.startsWith("Às suas ordens")
+            val msg = onMessage
+            if (msg != null) msg(false, reply)
+            awake = reply.startsWith("Às suas ordens") ||
+                reply.startsWith("Bom dia") || reply.startsWith("Boa tarde") || reply.startsWith("Boa noite")
             if (awake) h.postDelayed({ awake = false }, 8000)
             if (ttsReady) {
                 tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "j")
