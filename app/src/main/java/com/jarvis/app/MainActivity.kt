@@ -333,6 +333,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(s: Int) {
         if (s == TextToSpeech.SUCCESS) {
             tts.language = Locale("pt", "BR")
+            // Voz mais grave e calma, mais perto do Jarvis
+            tts.setPitch(0.75f)
+            tts.setSpeechRate(0.92f)
             ttsReady = true
         }
         if (!Settings.canDrawOverlays(this)) {
