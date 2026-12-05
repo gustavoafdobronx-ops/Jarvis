@@ -31,6 +31,9 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var awake = false
+    private var errShown = false
+    private var errCount = 0
+    private val endAwake = Runnable { awake = false }
     private var running = false
     private lateinit var audioManager: AudioManager
     private val h = Handler(Looper.getMainLooper())
@@ -87,9 +90,20 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             listen()
         }
         if (i?.action == "WAKE") {
+            // Botão do microfone: escuta direto, sem precisar das palmas
             awake = true
-            h.postDelayed({ awake = false }, 8000)
-            again(100)
+            errShown = false
+            errCount = 0
+            h.removeCallbacks(endAwake)
+            h.postDelayed(endAwake, 12000)
+            // Solta o reconhecedor atual e espera um pouco antes de criar outro
+            try {
+                sr?.cancel()
+            } catch (e: Exception) {
+            }
+            sr?.destroy()
+            sr = null
+            again(800)
         }
         return START_STICKY
     }
@@ -97,6 +111,9 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale("pt", "BR")
+            // Voz mais grave e calma, mais perto do Jarvis
+            tts?.setPitch(0.75f)
+            tts?.setSpeechRate(0.92f)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) {}
                 override fun onDone(id: String?) {
@@ -242,11 +259,16 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             return
         }
         stopClap()
+        try {
+            sr?.cancel()
+        } catch (e: Exception) {
+        }
         sr?.destroy()
         sr = SpeechRecognizer.createSpeechRecognizer(this)
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                errCount = 0
                 if (t != null && (awake || Brain.isWake(t))) {
                     armedUntil = 0L
                     val wake = onWake
@@ -261,7 +283,23 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
                 }
             }
             override fun onError(e: Int) {
-                again(if (e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1500 else 400)
+                val normal = e == SpeechRecognizer.ERROR_NO_MATCH ||
+                    e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                if (!normal) errCount++
+                // Só avisa na tela se o erro se repetir várias vezes seguidas
+                if (awake && errCount >= 3 && !errShown) {
+                    errShown = true
+                    val msg = onMessage
+                    if (msg != null) h.post { msg(false, "Erro no microfone, código $e.") }
+                }
+                // 11 = serviço de voz desconectou, 5 = erro interno: espera mais antes de tentar de novo
+                val wait = when (e) {
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
+                    11, 5 -> 1200L
+                    else -> 400L
+                }
+                again(wait)
             }
             override fun onReadyForSpeech(p: Bundle?) {}
             override fun onBeginningOfSpeech() {}
