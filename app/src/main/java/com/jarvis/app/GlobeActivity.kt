@@ -146,8 +146,7 @@ class GlobeActivity : Activity() {
     ctl.autoRotate = false;
     if (!map) {
       map = L.map('map', { zoomControl: false, minZoom: 3, worldCopyJump: true });
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {
-        subdomains: 'abcd',
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 18,
         attribution: '© OpenStreetMap · © CARTO'
       }).addTo(map);
