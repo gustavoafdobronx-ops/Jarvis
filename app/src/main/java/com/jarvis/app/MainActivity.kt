@@ -1,10 +1,13 @@
 package com.jarvis.app
 
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -15,16 +18,31 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
-class MainActivity : Activity(), TextToSpeech.OnInitListener {
+class MainActivity : Activity(), TextToSpeech.OnInitListener, LifecycleOwner {
     private lateinit var tts: TextToSpeech
     private var ttsReady = false
     private var asked = false
@@ -36,6 +54,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var bg: View
     private lateinit var status: TextView
     private lateinit var clock: TextView
+    private lateinit var bottomBar: LinearLayout
     private var density = 1f
     private val idle = "BATA 2 PALMAS · DIGA \"JARVIS\""
     private val cyan = Color.parseColor("#3de0ff")
@@ -46,6 +65,37 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val brt = TimeZone.getTimeZone("America/Sao_Paulo")
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale("pt", "BR"))
     private val dateFmt = SimpleDateFormat("EEE, dd MMM yyyy", Locale("pt", "BR"))
+
+    // ---- Scanner de rosto ----
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    override fun getLifecycle(): Lifecycle = lifecycleRegistry
+
+    private var unlocked = false
+    private var scanning = false
+    private var pendingScan = false
+    private var faceFrames = 0
+    private lateinit var camBox: FrameLayout
+    private lateinit var preview: PreviewView
+    private lateinit var scanLine: View
+    private var scanAnim: ObjectAnimator? = null
+    private var cameraProvider: ProcessCameraProvider? = null
+    private val mainExec = Executor { handler.post(it) }
+    private val camExec = Executors.newSingleThreadExecutor()
+    private val detector by lazy {
+        FaceDetection.getClient(
+            FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setMinFaceSize(0.25f)
+                .build()
+        )
+    }
+
+    private val scanTimeout = Runnable {
+        stopScan()
+        status.text = "ROSTO NÃO DETECTADO"
+        handler.removeCallbacks(sleep)
+        handler.postDelayed(sleep, 1500)
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -60,7 +110,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         status.text = idle
     }
 
-    // Some a interface depois de um tempo sem conversa
+    // Some a interface depois de um tempo sem conversa (e tranca de novo)
     private val sleep = object : Runnable {
         override fun run() {
             // Se tem texto digitado no campo, não some ainda
@@ -68,6 +118,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 handler.postDelayed(this, 5000)
                 return
             }
+            unlocked = false
+            stopScan()
+            showLocked(true)
             reactor.active = false
             status.text = idle
             hud.animate().cancel()
@@ -89,7 +142,101 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bg.animate().cancel()
         bg.visibility = View.VISIBLE
         bg.animate().alpha(1f).setDuration(350).start()
+        if (unlocked) {
+            handler.postDelayed(sleep, 20000)
+        } else {
+            startScan()
+        }
+    }
+
+    // Trancado: esconde conversa e barra de baixo até o rosto ser detectado
+    private fun showLocked(locked: Boolean) {
+        val v = if (locked) View.INVISIBLE else View.VISIBLE
+        scroll.visibility = v
+        bottomBar.visibility = v
+    }
+
+    private fun startScan() {
+        if (scanning || unlocked) return
+        showLocked(true)
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!pendingScan) {
+                pendingScan = true
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), 2)
+            }
+            return
+        }
+        scanning = true
+        faceFrames = 0
+        reactor.active = true
+        status.text = "ESCANEANDO ROSTO..."
+        camBox.visibility = View.VISIBLE
+        scanAnim?.cancel()
+        scanAnim = ObjectAnimator.ofFloat(scanLine, "translationY", 0f, 187 * density).apply {
+            duration = 1300
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            start()
+        }
+        handler.removeCallbacks(scanTimeout)
+        handler.postDelayed(scanTimeout, 12000)
+
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            if (!scanning) return@addListener
+            try {
+                val provider = future.get()
+                cameraProvider = provider
+                val pv = Preview.Builder().build()
+                pv.setSurfaceProvider(preview.surfaceProvider)
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(camExec) { proxy -> analyze(proxy) }
+                provider.unbindAll()
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, pv, analysis)
+            } catch (e: Exception) {
+                stopScan()
+                status.text = "ERRO NA CÂMERA"
+            }
+        }, mainExec)
+    }
+
+    private fun analyze(proxy: ImageProxy) {
+        val media = proxy.image
+        if (media == null || !scanning) {
+            proxy.close()
+            return
+        }
+        val img = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
+        detector.process(img)
+            .addOnSuccessListener { faces ->
+                if (faces.isNotEmpty()) faceFrames++ else faceFrames = 0
+                if (faceFrames >= 6 && scanning) onFaceOk()
+            }
+            .addOnCompleteListener { proxy.close() }
+    }
+
+    private fun onFaceOk() {
+        stopScan()
+        unlocked = true
+        status.text = "ROSTO DETECTADO · ACESSO LIBERADO"
+        showLocked(false)
+        handler.removeCallbacks(sleep)
         handler.postDelayed(sleep, 20000)
+    }
+
+    private fun stopScan() {
+        scanning = false
+        handler.removeCallbacks(scanTimeout)
+        scanAnim?.cancel()
+        scanAnim = null
+        try {
+            cameraProvider?.unbindAll()
+        } catch (e: Exception) {
+        }
+        camBox.visibility = View.GONE
+        reactor.active = false
     }
 
     private fun box(fill: Int, stroke: Int, radius: Float, sw: Int = 3): GradientDrawable {
@@ -114,6 +261,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
@@ -157,11 +305,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         top.addView(clock, LinearLayout.LayoutParams(-2, -2))
         hud.addView(top)
 
-        reactor = OrbView(this)
+        // Caixa da bolinha: o núcleo no fundo e a câmera (redonda) por cima
+        val orbBox = FrameLayout(this)
         val rp = LinearLayout.LayoutParams((250 * d).toInt(), (250 * d).toInt())
         rp.gravity = Gravity.CENTER_HORIZONTAL
         rp.topMargin = p
-        hud.addView(reactor, rp)
+        hud.addView(orbBox, rp)
+
+        reactor = OrbView(this)
+        orbBox.addView(reactor, FrameLayout.LayoutParams(-1, -1))
+
+        camBox = FrameLayout(this)
+        camBox.visibility = View.GONE
+        camBox.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
+        camBox.clipToOutline = true
+        preview = PreviewView(this)
+        preview.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        preview.scaleType = PreviewView.ScaleType.FILL_CENTER
+        camBox.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        scanLine = View(this)
+        scanLine.setBackgroundColor(cyan)
+        camBox.addView(scanLine, FrameLayout.LayoutParams(-1, (3 * d).toInt()))
+        val ring = GradientDrawable()
+        ring.shape = GradientDrawable.OVAL
+        ring.setColor(Color.TRANSPARENT)
+        ring.setStroke((3 * d).toInt(), cyan)
+        camBox.foreground = ring
+        val clp = FrameLayout.LayoutParams((190 * d).toInt(), (190 * d).toInt())
+        clp.gravity = Gravity.CENTER
+        orbBox.addView(camBox, clp)
 
         status = TextView(this)
         status.text = idle
@@ -182,7 +358,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         sp.topMargin = p
         hud.addView(scroll, sp)
 
-        // Linha de baixo: campo de texto SEMPRE aberto + botão enviar + microfone
+        // Linha de baixo: campo de texto + botão enviar + microfone
         val bottom = LinearLayout(this)
         bottom.orientation = LinearLayout.HORIZONTAL
         bottom.gravity = Gravity.CENTER_VERTICAL
@@ -220,6 +396,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         mic.setOnClickListener { wakeMic() }
         bottom.addView(mic)
         root.addView(bottom)
+        bottomBar = bottom
+        showLocked(true)
 
         // Fundo azul em tela cheia (só aparece quando o Jarvis acorda)
         bg = View(this)
@@ -264,6 +442,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onResume() {
         super.onResume()
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         OverlayService.bubble?.visibility = View.INVISIBLE
         if (Settings.canDrawOverlays(this)) {
             try {
@@ -283,6 +462,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onPause() {
         ListenService.onWake = null
         ListenService.onMessage = null
+        if (scanning) {
+            stopScan()
+            handler.removeCallbacks(sleep)
+            handler.postDelayed(sleep, 1500)
+        }
+        lifecycleRegistry.currentState = Lifecycle.State.STARTED
         super.onPause()
     }
 
@@ -322,7 +507,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(code, perms, res)
-        startListening()
+        if (code == 2) {
+            pendingScan = false
+            if (res.isNotEmpty() && res[0] == PackageManager.PERMISSION_GRANTED) {
+                wake()
+            } else {
+                status.text = "SEM PERMISSÃO DE CÂMERA"
+                handler.removeCallbacks(sleep)
+                handler.postDelayed(sleep, 2500)
+            }
+        } else {
+            startListening()
+        }
     }
 
     override fun onStop() {
@@ -372,7 +568,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        stopScan()
+        camExec.shutdown()
         tts.shutdown()
+        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
     }
 }
