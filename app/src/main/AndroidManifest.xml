@@ -42,6 +42,10 @@
             android:name=".ListenService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+                <activity
+            android:name=".GlobeActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>
 
 </manifest>
