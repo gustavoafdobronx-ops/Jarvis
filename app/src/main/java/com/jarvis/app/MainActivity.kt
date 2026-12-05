@@ -68,7 +68,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, LifecycleOwner {
 
     // ---- Scanner de rosto ----
     private val lifecycleRegistry = LifecycleRegistry(this)
-    override fun getLifecycle(): Lifecycle = lifecycleRegistry
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
 
     private var unlocked = false
     private var scanning = false
