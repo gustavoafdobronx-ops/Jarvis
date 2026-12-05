@@ -27,7 +27,7 @@ class GlobeActivity : Activity() {
        color: #7fd8ee; font: 11px monospace; letter-spacing: 2px; opacity: 0.85; }
   #map { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 5;
          display: none; opacity: 0; transition: opacity 0.4s; background: #00080d; }
-  .leaflet-tile-pane { filter: sepia(1) hue-rotate(165deg) saturate(2.5) brightness(1.15); }
+  .leaflet-tile-pane { filter: invert(1) sepia(1) hue-rotate(165deg) saturate(2.5) brightness(0.9); }
   .leaflet-container { background: #00080d; font: 10px monospace; }
   #back { position: fixed; left: 12px; top: 52px; z-index: 10; display: none;
           color: #3de0ff; border: 1px solid #3de0ff; background: rgba(0,12,24,0.7);
@@ -42,23 +42,24 @@ class GlobeActivity : Activity() {
 <script src="https://cdn.jsdelivr.net/npm/globe.gl"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
 <script>
-  var BLUE = '#3de0ff';
+  var IMG = 'https://cdn.jsdelivr.net/npm/three-globe/example/img/';
+  var MOON = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r150/examples/textures/planets/moon_1024.jpg';
   var el = document.getElementById('g');
   var mapEl = document.getElementById('map');
   var backEl = document.getElementById('back');
 
+  // ---- Terra com fotos de satélite e relevo ----
   var world = Globe()(el)
     .backgroundColor('rgba(0,0,0,0)')
+    .globeImageUrl(IMG + 'earth-blue-marble.jpg')
+    .bumpImageUrl(IMG + 'earth-topology.png')
     .showAtmosphere(true)
-    .atmosphereColor(BLUE)
-    .atmosphereAltitude(0.2)
+    .atmosphereColor('#6bb6ff')
+    .atmosphereAltitude(0.18)
     .width(window.innerWidth)
     .height(window.innerHeight);
 
   var m = world.globeMaterial();
-  m.color.set('#031c2c');
-  m.transparent = true;
-  m.opacity = 0.6;
 
   var ctl = world.controls();
   ctl.autoRotate = true;
@@ -72,20 +73,8 @@ class GlobeActivity : Activity() {
 
   world.pointOfView({ lat: -22.9, lng: -43.2, altitude: 2.3 });
 
-  fetch('https://raw.githubusercontent.com/vasturiano/globe.gl/master/example/datasets/ne_110m_admin_0_countries.geojson')
-    .then(function (r) { return r.json(); })
-    .then(function (c) {
-      world.hexPolygonsData(c.features)
-        .hexPolygonResolution(3)
-        .hexPolygonMargin(0.35)
-        .hexPolygonColor(function () { return 'rgba(61,224,255,0.9)'; });
-    })
-    .catch(function () {
-      document.getElementById('t').innerText = 'SEM INTERNET PARA CARREGAR O MAPA';
-    });
-
-  // ---- Sol e Lua ----
-  var sun = null, corona = null, moon = null, angle = 0;
+  // ---- Sol, Lua e nuvens ----
+  var sun = null, moon = null, clouds = null, flares = [], angle = 0, T = null;
 
   function findGlobe() {
     var found = null;
@@ -95,43 +84,160 @@ class GlobeActivity : Activity() {
     return found;
   }
 
-  function addBody(base, color, scale, opacity, glass) {
+  function loadImg(url, cb) {
+    var im = new Image();
+    im.crossOrigin = 'anonymous';
+    im.onload = function () { cb(im); };
+    im.onerror = function () { cb(null); };
+    im.src = url;
+  }
+
+  // cria uma textura usando a mesma classe que o globo já usa
+  function tex(src) {
+    var t = new T(src);
+    t.needsUpdate = true;
+    if (m.map && m.map.colorSpace) { t.colorSpace = m.map.colorSpace; }
+    if (m.map && m.map.encoding) { t.encoding = m.map.encoding; }
+    return t;
+  }
+
+  function body(base, scale) {
     var mesh = base.clone();
-    var mat = m.clone();
-    mat.color.set('#000000');
-    if (mat.emissive) { mat.emissive.set(color); }
-    mat.transparent = glass;
-    mat.opacity = opacity;
-    mat.depthWrite = !glass;
-    mesh.material = mat;
+    mesh.material = m.clone();
     mesh.scale.set(scale, scale, scale);
     world.scene().add(mesh);
     return mesh;
   }
 
+  // superfície do Sol: manchas quentes e frias desenhadas na hora
+  function sunCanvas() {
+    var c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    var x = c.getContext('2d');
+    x.fillStyle = '#ff9d1c';
+    x.fillRect(0, 0, 512, 256);
+    for (var i = 0; i < 1500; i++) {
+      var px = Math.random() * 512;
+      var py = Math.random() * 256;
+      var r = 4 + Math.random() * 16;
+      var g = x.createRadialGradient(px, py, 0, px, py, r);
+      if (Math.random() > 0.5) {
+        g.addColorStop(0, 'rgba(255,240,150,0.55)');
+      } else {
+        g.addColorStop(0, 'rgba(190,60,0,0.45)');
+      }
+      g.addColorStop(1, 'rgba(255,150,0,0)');
+      x.fillStyle = g;
+      x.beginPath();
+      x.arc(px, py, r, 0, 6.2832);
+      x.fill();
+    }
+    return c;
+  }
+
+  function buildSun(base) {
+    sun = body(base, 1.6);
+    var mat = sun.material;
+    mat.map = null;
+    mat.bumpMap = null;
+    mat.transparent = false;
+    mat.opacity = 1;
+    mat.shininess = 0;
+    mat.color.set('#000000');
+    mat.emissive.set('#ffffff');
+    mat.emissiveMap = tex(sunCanvas());
+    mat.emissiveIntensity = 1.1;
+    mat.needsUpdate = true;
+    sun.position.set(1500, 300, -1300);
+
+    // brilho em volta do Sol (camadas macias, somando luz)
+    for (var i = 0; i < 6; i++) {
+      var f = body(base, 1.6 * (1.12 + i * 0.22));
+      var fm = f.material;
+      fm.map = null;
+      fm.bumpMap = null;
+      fm.color.set('#000000');
+      fm.emissive.set('#ff9a1a');
+      fm.transparent = true;
+      fm.opacity = 0.2 / (1 + i * 0.5);
+      fm.depthWrite = false;
+      fm.blending = 2;
+      fm.needsUpdate = true;
+      f.position.copy(sun.position);
+      flares.push(f);
+    }
+  }
+
+  function buildMoon(base, img) {
+    moon = body(base, 0.27);
+    var mat = moon.material;
+    mat.transparent = false;
+    mat.opacity = 1;
+    mat.shininess = 2;
+    mat.color.set('#ffffff');
+    mat.emissive.set('#000000');
+    if (img) {
+      var t = tex(img);
+      mat.map = t;
+      mat.bumpMap = t;
+      mat.bumpScale = 3;
+    } else {
+      mat.map = null;
+      mat.bumpMap = null;
+      mat.color.set('#cfd4da');
+    }
+    mat.needsUpdate = true;
+  }
+
+  function buildClouds(base, img) {
+    if (!img) { return; }
+    clouds = body(base, 1.012);
+    var mat = clouds.material;
+    mat.map = tex(img);
+    mat.bumpMap = null;
+    mat.transparent = true;
+    mat.opacity = 0.55;
+    mat.depthWrite = false;
+    mat.shininess = 0;
+    mat.color.set('#ffffff');
+    mat.needsUpdate = true;
+  }
+
   function loop() {
     angle += 0.004;
     moon.position.set(Math.cos(angle) * 450, 110, Math.sin(angle) * 450);
+    moon.rotation.y += 0.002;
+    sun.rotation.y += 0.0015;
+    if (clouds) { clouds.rotation.y += 0.0004; }
     requestAnimationFrame(loop);
   }
 
   function build(base) {
-    sun = addBody(base, '#ffc21a', 1.6, 1, false);
-    sun.position.set(1500, 300, -1300);
-    corona = addBody(base, '#ffb000', 2.2, 0.25, true);
-    corona.position.copy(sun.position);
-    moon = addBody(base, '#eef3f8', 0.27, 1, false);
-    loop();
+    buildSun(base);
+    var pending = 2, moonImg = null, cloudImg = null;
+    function done() {
+      pending--;
+      if (pending === 0) {
+        buildMoon(base, moonImg);
+        buildClouds(base, cloudImg);
+        loop();
+      }
+    }
+    loadImg(MOON, function (i) { moonImg = i; done(); });
+    loadImg(IMG + 'clouds.png', function (i) { cloudImg = i; done(); });
   }
 
+  // espera o globo e a foto da Terra carregarem antes de criar o resto
   var tries = 0;
   var wait = setInterval(function () {
     var base = findGlobe();
     tries++;
-    if (base) {
+    if (base && m.map) {
       clearInterval(wait);
+      T = m.map.constructor;
       build(base);
-    } else if (tries > 50) {
+    } else if (tries > 150) {
       clearInterval(wait);
     }
   }, 100);
@@ -148,7 +254,7 @@ class GlobeActivity : Activity() {
       map = L.map('map', { zoomControl: false, minZoom: 3, worldCopyJump: true });
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 18,
-        attribution: '© OpenStreetMap · © CARTO'
+        attribution: '© OpenStreetMap'
       }).addTo(map);
       map.on('zoomend', function () {
         if (mapOpen && map.getZoom() <= 3) { closeMap(); }
