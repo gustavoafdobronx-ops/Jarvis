@@ -269,6 +269,8 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 errCount = 0
+                val dbg = onMessage
+                if (dbg != null) h.post { dbg(false, "ouvi: $t") }
                 if (t != null && (awake || Brain.isWake(t))) {
                     armedUntil = 0L
                     val wake = onWake
@@ -286,7 +288,11 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
                 val normal = e == SpeechRecognizer.ERROR_NO_MATCH ||
                     e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
                     e == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
-                if (!normal) errCount++
+                if (!normal) {
+                    errCount++
+                    val dbg2 = onMessage
+                    if (dbg2 != null) h.post { dbg2(false, "erro de voz: $e") }
+                }
                 // Só avisa na tela se o erro se repetir várias vezes seguidas
                 if (awake && errCount >= 3 && !errShown) {
                     errShown = true
