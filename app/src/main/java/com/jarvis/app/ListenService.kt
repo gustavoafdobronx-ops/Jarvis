@@ -7,7 +7,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -20,6 +23,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.View
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
 
 class ListenService : Service(), TextToSpeech.OnInitListener {
     private var sr: SpeechRecognizer? = null
@@ -31,12 +36,32 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private val h = Handler(Looper.getMainLooper())
     private val restart = Runnable { listen() }
 
+    // Palmas
+    @Volatile
+    private var clapRunning = false
+    private var clapThread: Thread? = null
+
+    // Depois das 2 palmas, o Jarvis fica "armado" por um tempo esperando a frase
+    private var armedUntil = 0L
+
     companion object {
         @Volatile
         var onWake: (() -> Unit)? = null
 
         @Volatile
         var onMessage: ((Boolean, String) -> Unit)? = null
+
+        // ===== AJUSTES DAS PALMAS =====
+        // Sensibilidade: número MENOR = mais sensível (pega palma mais fraca).
+        // Número MAIOR = só palma bem forte. Vai de 0 a 32767.
+        const val CLAP_MIN = 6000
+
+        // Tempo entre a 1ª e a 2ª palma (em milissegundos)
+        const val CLAP_GAP_MIN = 150L
+        const val CLAP_GAP_MAX = 900L
+
+        // Quanto tempo ele espera você falar "Jarvis" depois das palmas
+        const val ARMED_MS = 10000L
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -47,7 +72,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         nm.createNotificationChannel(NotificationChannel(ch, "Jarvis ouvindo", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, ch)
             .setContentTitle("Jarvis ouvindo")
-            .setContentText("Diga: Jarvis")
+            .setContentText("Bata 2 palmas e diga: Jarvis")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
         if (Build.VERSION.SDK_INT >= 30) {
@@ -99,24 +124,139 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun listen() {
-        if (!running) return
-        if (audioManager.isMusicActive) {
-            again(2000)
+    // =====================================================================
+    //  PALMAS
+    // =====================================================================
+    private fun startClap() {
+        if (!running || clapRunning) return
+        sr?.destroy()
+        sr = null
+        reactorActive(false)
+        clapRunning = true
+        val t = Thread { clapLoop() }
+        clapThread = t
+        t.start()
+    }
+
+    private fun stopClap() {
+        clapRunning = false
+        val t = clapThread
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(500)
+            } catch (e: Exception) {
+            }
+        }
+        clapThread = null
+    }
+
+    private fun clapLoop() {
+        val rate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (minBuf <= 0) {
+            clapRunning = false
+            h.post { again(2000) }
             return
         }
+        val rec = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC, rate,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                max(minBuf, 4096)
+            )
+        } catch (e: Exception) {
+            null
+        }
+        if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+            rec?.release()
+            clapRunning = false
+            h.post { again(2000) }
+            return
+        }
+
+        val buf = ShortArray(320)
+        var floor = 1000f
+        var lastClap = 0L
+        var inLoud = false
+        var detected = false
+        try {
+            rec.startRecording()
+            while (clapRunning) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    Thread.sleep(20)
+                    continue
+                }
+                var peak = 0
+                for (k in 0 until n) {
+                    val a = abs(buf[k].toInt())
+                    if (a > peak) peak = a
+                }
+                val threshold = max(CLAP_MIN.toFloat(), floor * 5f)
+                val now = System.currentTimeMillis()
+                if (peak > threshold) {
+                    if (!inLoud) {
+                        inLoud = true
+                        val gap = now - lastClap
+                        if (lastClap != 0L && gap in CLAP_GAP_MIN..CLAP_GAP_MAX) {
+                            detected = true
+                            break
+                        }
+                        lastClap = now
+                    }
+                } else {
+                    inLoud = false
+                    floor = floor * 0.98f + peak * 0.02f
+                }
+            }
+        } catch (e: Exception) {
+        } finally {
+            try {
+                rec.stop()
+            } catch (e: Exception) {
+            }
+            rec.release()
+            clapRunning = false
+        }
+        if (detected) h.post { onDoubleClap() }
+    }
+
+    private fun onDoubleClap() {
+        if (!running) return
+        armedUntil = System.currentTimeMillis() + ARMED_MS
+        reactorActive(true)
+        val wake = onWake
+        if (wake != null) wake()
+        listen()
+    }
+
+    // =====================================================================
+    //  VOZ
+    // =====================================================================
+    private fun listen() {
+        if (!running) return
+        val armed = System.currentTimeMillis() < armedUntil
+        // Sem palmas e sem conversa em andamento: fica só esperando as 2 palmas
+        if (!armed && !awake) {
+            startClap()
+            return
+        }
+        stopClap()
         sr?.destroy()
         sr = SpeechRecognizer.createSpeechRecognizer(this)
         sr?.setRecognitionListener(object : RecognitionListener {
             override fun onResults(r: Bundle?) {
                 val t = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (t != null && (awake || Brain.isWake(t))) {
+                    armedUntil = 0L
                     val wake = onWake
                     if (wake != null) h.post { wake() }
                     val msg = onMessage
                     if (msg != null) h.post { msg(true, t) }
                     handle(t)
                 } else {
+                    // Falou outra coisa (não foi o Jarvis): volta a esperar as palmas
+                    armedUntil = 0L
                     again(300)
                 }
             }
@@ -161,6 +301,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         running = false
         h.removeCallbacksAndMessages(null)
+        stopClap()
         sr?.destroy()
         tts?.shutdown()
         super.onDestroy()
