@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +27,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     private var ttsReady = false
     private var awake = false
     private var running = false
+    private lateinit var audioManager: AudioManager
     private val h = Handler(Looper.getMainLooper())
     private val restart = Runnable { listen() }
 
@@ -45,6 +47,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         } else {
             startForeground(2, n)
         }
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (!running) {
             running = true
             tts = TextToSpeech(this, this)
@@ -85,6 +88,10 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
 
     private fun listen() {
         if (!running) return
+        if (audioManager.isMusicActive) {
+            again(2000)
+            return
+        }
         sr?.destroy()
         sr = SpeechRecognizer.createSpeechRecognizer(this)
         sr?.setRecognitionListener(object : RecognitionListener {
