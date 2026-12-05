@@ -32,7 +32,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var msgs: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private lateinit var inputRow: LinearLayout
     private lateinit var reactor: ReactorView
     private lateinit var status: TextView
     private lateinit var clock: TextView
@@ -63,7 +62,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     // Some a interface depois de um tempo sem conversa
     private val sleep = object : Runnable {
         override fun run() {
-            if (inputRow.visibility == View.VISIBLE) {
+            // Se tem texto digitado no campo, não some ainda
+            if (input.text.isNotEmpty()) {
                 handler.postDelayed(this, 5000)
                 return
             }
@@ -106,7 +106,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        )
         timeFmt.timeZone = brt
         dateFmt.timeZone = brt
         density = resources.displayMetrics.density
@@ -172,11 +175,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         sp.topMargin = p
         hud.addView(scroll, sp)
 
-        // Campo de texto (escondido até tocar no botão do teclado)
-        inputRow = LinearLayout(this)
-        inputRow.gravity = Gravity.CENTER_VERTICAL
-        inputRow.setPadding(0, p, 0, 0)
-        inputRow.visibility = View.GONE
+        // Linha de baixo: campo de texto SEMPRE aberto + botão enviar + microfone
+        val bottom = LinearLayout(this)
+        bottom.orientation = LinearLayout.HORIZONTAL
+        bottom.gravity = Gravity.CENTER_VERTICAL
+        bottom.setPadding(0, p, 0, 0)
 
         input = EditText(this)
         input.hint = "Escreva um comando..."
@@ -188,7 +191,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         input.imeOptions = EditorInfo.IME_ACTION_SEND
         input.setSingleLine(true)
         input.setOnEditorActionListener { _, _, _ -> send(); true }
-        inputRow.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        input.setOnFocusChangeListener { _, focused -> if (focused) wake() }
+        bottom.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
 
         val go = TextView(this)
         go.text = "➤"
@@ -200,21 +204,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         lp.leftMargin = (8 * d).toInt()
         go.layoutParams = lp
         go.setOnClickListener { send() }
-        inputRow.addView(go)
-        root.addView(inputRow)
+        bottom.addView(go)
 
-        // Botões dos cantos de baixo: teclado (esquerda) e voz (direita)
-        val bottom = LinearLayout(this)
-        bottom.gravity = Gravity.CENTER_VERTICAL
-        bottom.setPadding(0, p, 0, 0)
-
-        val kb = circle("⌨", 52, d)
-        kb.setOnClickListener { toggleInput() }
-        bottom.addView(kb)
-
-        bottom.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-
-        val mic = circle("🎤", 68, d)
+        val mic = circle("🎤", 64, d)
+        val mlp = LinearLayout.LayoutParams((64 * d).toInt(), (64 * d).toInt())
+        mlp.leftMargin = (8 * d).toInt()
+        mic.layoutParams = mlp
         mic.setOnClickListener { wakeMic() }
         bottom.addView(mic)
         root.addView(bottom)
@@ -286,6 +281,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     // Botão de voz: acorda o Jarvis sem precisar falar "Jarvis"
     private fun wakeMic() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            // Fecha o teclado, se estiver aberto
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm.hideSoftInputFromWindow(input.windowToken, 0)
             try {
                 val i = Intent(this, ListenService::class.java)
                 i.action = "WAKE"
@@ -296,24 +294,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             reactor.active = true
             status.text = "OUVINDO... FALE AGORA"
             handler.removeCallbacks(calm)
-            handler.postDelayed(calm, 8000)
+            handler.postDelayed(calm, 10000)
         } else {
             startListening()
-        }
-    }
-
-    private fun toggleInput() {
-        val show = inputRow.visibility != View.VISIBLE
-        inputRow.visibility = if (show) View.VISIBLE else View.GONE
-        val imm = getSystemService(InputMethodManager::class.java)
-        if (show) {
-            wake()
-            input.post {
-                input.requestFocus()
-                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
-            }
-        } else {
-            imm.hideSoftInputFromWindow(input.windowToken, 0)
         }
     }
 
@@ -349,6 +332,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val t = input.text.toString().trim()
         input.setText("")
         if (t.isNotEmpty()) {
+            // Fecha o teclado pra você ver a resposta
+            val imm = getSystemService(InputMethodManager::class.java)
+            imm.hideSoftInputFromWindow(input.windowToken, 0)
             addMessage(true, t)
             wake()
             status.text = "PROCESSANDO..."
