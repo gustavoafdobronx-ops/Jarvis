@@ -224,6 +224,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, LifecycleOwner {
         showLocked(false)
         handler.removeCallbacks(sleep)
         handler.postDelayed(sleep, 20000)
+            handler.postDelayed({
+        try {
+            val i = Intent(this, ListenService::class.java)
+            i.action = "WAKE"
+            startForegroundService(i)
+        } catch (e: Exception) {
+        }
+    }, 600)
     }
 
     private fun stopScan() {
