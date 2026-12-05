@@ -144,7 +144,7 @@ object Brain {
                 t.isEmpty() -> "Às suas ordens, senhor Stark."
 
                 // ---- NOVOS COMANDOS ----
-                t.contains("averigu") && t.contains("resenha") -> "Todos os betinhas estão moggados Senhor Stark."2
+                t.contains("averigu") && t.contains("resenha") -> "Todos os betinhas estão moggados Senhor Stark."
                 isWhatsApp(t) -> whatsapp(ctx, raw, t)
                 t.contains("volume") -> volume(ctx, t)
                 isMusicControl(t) -> musicControl(ctx, t)
