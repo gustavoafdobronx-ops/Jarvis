@@ -144,6 +144,7 @@ object Brain {
                 t.isEmpty() -> "Às suas ordens, senhor Stark."
 
                 // ---- NOVOS COMANDOS ----
+                t.contains("globo") -> { ctx.startActivity(Intent(ctx, GlobeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); "Abrindo o globo, senhor." }
                 t.contains("averigu") && t.contains("resenha") -> "Todos os betinhas estão moggados Senhor Stark."
                 t.contains("hora do hentai") -> "Sim senhor, seu hentai está pronto pra assistir."
                 t.contains("chupa minha pika") -> "Beleza chefinho, irei engolir tudo."
