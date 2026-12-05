@@ -50,6 +50,7 @@ object Ai {
         )
 
         var busy = false
+        var limited = false
         for (m in models) {
             var attempt = 0
             while (attempt < 2) {
@@ -67,7 +68,10 @@ object Ai {
                     val code = c.responseCode
                     if (code == 404) break
                     if (code == 400 || code == 403) return "A chave parece inválida, senhor."
-                    if (code == 429) return "Atingi o limite gratuito por agora, senhor. Tente em instantes."
+                    if (code == 429) {
+                        limited = true
+                        break
+                    }
                     if (code == 500 || code == 502 || code == 503 || code == 504) {
                         busy = true
                         Thread.sleep(1500)
@@ -88,7 +92,9 @@ object Ai {
                 }
             }
         }
-        return if (busy) {
+        return if (limited) {
+            "Atingi o limite gratuito por agora, senhor. Tente em instantes."
+        } else if (busy) {
             "Os servidores do Google estão sobrecarregados agora, senhor. Tente de novo em instantes."
         } else {
             "Não encontrei um modelo de IA disponível, senhor."
