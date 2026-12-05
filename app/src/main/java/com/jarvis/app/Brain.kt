@@ -145,6 +145,7 @@ object Brain {
 
                 // ---- NOVOS COMANDOS ----
                 t.contains("averigu") && t.contains("resenha") -> "Todos os betinhas estão moggados Senhor Stark."
+                t.contains("hora do hentai") -> "Sim senhor, seu hentai está pronto pra assistir."
                 isWhatsApp(t) -> whatsapp(ctx, raw, t)
                 t.contains("volume") -> volume(ctx, t)
                 isMusicControl(t) -> musicControl(ctx, t)
