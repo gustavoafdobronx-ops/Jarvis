@@ -64,7 +64,7 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
         const val CLAP_GAP_MAX = 900L
 
         // Quanto tempo ele espera você falar "Jarvis" depois das palmas
-        const val ARMED_MS = 10000L
+        const val ARMED_MS = 30000L
     }
 
     override fun onBind(i: Intent?): IBinder? = null
