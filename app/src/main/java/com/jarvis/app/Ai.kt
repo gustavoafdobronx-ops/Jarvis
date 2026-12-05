@@ -1,1 +1,110 @@
+package com.jarvis.app
 
+import android.content.Context
+import android.os.StrictMode
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+
+object Ai {
+    private val models = listOf("gemini-3.8-flash", "gemini-3.5-flash")
+    private val history = ArrayList<Pair<String, String>>()
+    private const val SYSTEM =
+        "Você é J.A.R.V.I.S, o assistente de IA do Tony Stark. Fale em português do Brasil, " +
+        "chame o usuário de senhor Stark, seja elegante e espirituoso, e responda em no máximo " +
+        "duas frases curtas, sem markdown, pois sua resposta será lida em voz alta."
+
+    fun saveKey(ctx: Context, k: String) {
+        ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+            .edit().putString("gkey", k.trim()).apply()
+    }
+
+    private fun key(ctx: Context): String =
+        ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE).getString("gkey", "") ?: ""
+
+    fun ask(ctx: Context, text: String): String {
+        val k = key(ctx)
+        if (k.isEmpty()) {
+            return "Para conversar, preciso da chave do Gemini, senhor. Digite no campo: chave, espaço, e a sua chave."
+        }
+        StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().permitAll().build())
+
+        val contents = JSONArray()
+        for ((role, msg) in history.takeLast(8)) {
+            contents.put(
+                JSONObject().put("role", role)
+                    .put("parts", JSONArray().put(JSONObject().put("text", msg)))
+            )
+        }
+        contents.put(
+            JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", text)))
+        )
+        val body = JSONObject()
+        body.put("contents", contents)
+        body.put(
+            "system_instruction",
+            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM)))
+        )
+
+        var busy = false
+        var limited = false
+        var slow = false
+        for (m in models) {
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                try {
+                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
+                    val c = url.openConnection() as HttpURLConnection
+                    c.requestMethod = "POST"
+                    c.connectTimeout = 8000
+                    c.readTimeout = 30000
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.setRequestProperty("x-goog-api-key", k)
+                    c.doOutput = true
+                    c.outputStream.use { it.write(body.toString().toByteArray()) }
+                    val code = c.responseCode
+                    if (code == 404) break
+                    if (code == 400 || code == 403) return "A chave parece inválida, senhor."
+                    if (code == 429) {
+                        limited = true
+                        break
+                    }
+                    if (code == 500 || code == 502 || code == 503 || code == 504) {
+                        busy = true
+                        Thread.sleep(1500)
+                        continue
+                    }
+                    if (code != 200) return "O serviço de IA falhou, código $code."
+                    val raw = c.inputStream.bufferedReader().readText()
+                    val reply = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
+                        .getString("text").replace("*", "").trim()
+                    history.add("user" to text)
+                    history.add("model" to reply)
+                    return reply
+                } catch (e: SocketTimeoutException) {
+                    slow = true
+                    break
+                } catch (e: IOException) {
+                    return "Sem conexão com a IA, senhor. (${e.javaClass.simpleName}: ${e.message}) [$m]"
+                } catch (e: Exception) {
+                    return "Não entendi a resposta da IA, senhor. (${e.javaClass.simpleName}: ${e.message})"
+                }
+            }
+        }
+        return if (limited) {
+            "Atingi o limite gratuito por agora, senhor. Tente em instantes."
+        } else if (slow) {
+            "A IA demorou demais para responder, senhor. Tente de novo."
+        } else if (busy) {
+            "Os servidores do Google estão sobrecarregados agora, senhor. Tente de novo em instantes."
+        } else {
+            "Não encontrei um modelo de IA disponível, senhor."
+        }
+    }
+}
