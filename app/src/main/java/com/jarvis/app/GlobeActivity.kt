@@ -1,10 +1,13 @@
 package com.jarvis.app
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -32,12 +35,20 @@ class GlobeActivity : Activity() {
   #back { position: fixed; left: 12px; top: 52px; z-index: 10; display: none;
           color: #3de0ff; border: 1px solid #3de0ff; background: rgba(0,12,24,0.7);
           font: 13px monospace; letter-spacing: 2px; padding: 8px 14px; border-radius: 20px; }
+  .ring { position: fixed; left: 0; top: 0; width: 64px; height: 64px; z-index: 20;
+          border: 3px solid #3de0ff; border-radius: 50%; box-sizing: border-box;
+          box-shadow: 0 0 14px #3de0ff, inset 0 0 10px #3de0ff; pointer-events: none;
+          display: none; transition: transform 0.08s, background 0.08s; }
+  .ring.on { background: rgba(61,224,255,0.35); transform: scale(0.65) !important; }
 </style>
 </head>
 <body>
 <div id="g"></div>
 <div id="map"></div>
 <div id="back">&#9664; GLOBO</div>
+<video id="cam" playsinline muted autoplay style="position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none"></video>
+<div class="ring" id="r1"></div>
+<div class="ring" id="r2"></div>
 <div id="t">ARRASTE PARA GIRAR · PINCE PARA ZOOM · APROXIME PARA ABRIR O MAPA</div>
 <script src="https://cdn.jsdelivr.net/npm/globe.gl"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
@@ -293,6 +304,115 @@ class GlobeActivity : Activity() {
     if (map) { map.invalidateSize(); }
   });
 </script>
+<script type="module">
+  import { HandLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
+
+  var WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
+  var MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  var tip = document.getElementById('t');
+  var video = document.getElementById('cam');
+  var rings = [document.getElementById('r1'), document.getElementById('r2')];
+  var st = [{ has: false }, { has: false }];
+  var prevD = null, zAcc = 0, lastPinch = 0;
+
+  function say(m) { tip.textContent = m; }
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  function dragGlobe(dx, dy) {
+    var pov = world.pointOfView();
+    var lat = Math.max(-85, Math.min(85, pov.lat + dy * 60 * pov.altitude));
+    var lng = pov.lng - dx * 100 * pov.altitude;
+    world.pointOfView({ lat: lat, lng: lng }, 0);
+  }
+
+  function zoomGlobe(ratio) {
+    var pov = world.pointOfView();
+    var alt = Math.max(0.02, Math.min(8, pov.altitude / ratio));
+    world.pointOfView({ altitude: alt }, 0);
+    if (alt < 0.3 && !mapOpen) { openMap(pov.lat, pov.lng); }
+  }
+
+  function zoomMap(ratio) {
+    zAcc += Math.log(ratio) / Math.log(2);
+    if (zAcc > 0.5) { map.zoomIn(1); zAcc = 0; }
+    else if (zAcc < -0.5) { map.zoomOut(1); zAcc = 0; }
+  }
+
+  function frame(hl) {
+    var now = performance.now();
+    if (video.readyState >= 2) {
+      var res = hl.detectForVideo(video, now);
+      var hands = res.landmarks || [];
+      var pin = [];
+      for (var i = 0; i < 2; i++) {
+        var s = st[i];
+        if (i >= hands.length) { s.has = false; s.wasPinch = false; rings[i].style.display = 'none'; continue; }
+        var l = hands[i];
+        var size = dist(l[0], l[9]) || 0.001;
+        var pr = dist(l[4], l[8]) / size;
+        s.pinch = s.pinch ? (pr < 0.5) : (pr < 0.3);
+        var nx = 1 - l[9].x, ny = l[9].y;
+        if (!s.has) { s.x = nx; s.y = ny; s.has = true; s.wasPinch = false; }
+        s.px = s.x; s.py = s.y;
+        s.x = s.x + (nx - s.x) * 0.5;
+        s.y = s.y + (ny - s.y) * 0.5;
+        var r = rings[i];
+        r.style.display = 'block';
+        r.style.left = (s.x * window.innerWidth - 32) + 'px';
+        r.style.top = (s.y * window.innerHeight - 32) + 'px';
+        if (s.pinch) { r.classList.add('on'); pin.push(s); } else { r.classList.remove('on'); }
+      }
+
+      if (pin.length > 0) { lastPinch = now; }
+
+      if (pin.length === 1) {
+        prevD = null;
+        var p = pin[0];
+        if (p.wasPinch) {
+          var dx = p.x - p.px, dy = p.y - p.py;
+          if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
+            if (mapOpen) { map.panBy([-dx * window.innerWidth, -dy * window.innerHeight], { animate: false }); }
+            else { dragGlobe(dx, dy); }
+          }
+        }
+      } else if (pin.length === 2) {
+        var d = Math.hypot(pin[0].x - pin[1].x, pin[0].y - pin[1].y);
+        if (prevD) {
+          var ratio = Math.max(0.8, Math.min(1.25, d / prevD));
+          if (mapOpen) { zoomMap(ratio); } else { zoomGlobe(ratio); }
+        }
+        prevD = d;
+      } else {
+        prevD = null;
+        zAcc = 0;
+      }
+
+      for (var j = 0; j < 2; j++) { st[j].wasPinch = !!(st[j].has && st[j].pinch); }
+
+      if (!mapOpen) { ctl.autoRotate = (now - lastPinch > 3000); }
+    }
+    requestAnimationFrame(function () { frame(hl); });
+  }
+
+  async function start() {
+    try {
+      say('INICIANDO GESTOS...');
+      var stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 480, height: 360 }, audio: false });
+      video.srcObject = stream;
+      await video.play();
+      var fs = await FilesetResolver.forVisionTasks(WASM);
+      var opts = { baseOptions: { modelAssetPath: MODEL, delegate: 'GPU' }, runningMode: 'VIDEO', numHands: 2 };
+      var hl;
+      try { hl = await HandLandmarker.createFromOptions(fs, opts); }
+      catch (e1) { opts.baseOptions.delegate = 'CPU'; hl = await HandLandmarker.createFromOptions(fs, opts); }
+      say('GESTOS ATIVOS · PINÇA PARA PEGAR · 2 MÃOS PARA ZOOM');
+      frame(hl);
+    } catch (e) {
+      say('GESTOS INDISPONÍVEIS · ' + (e && e.message ? e.message : e));
+    }
+  }
+  start();
+</script>
 </body>
 </html>
 """
@@ -309,7 +429,18 @@ class GlobeActivity : Activity() {
         web.setBackgroundColor(Color.TRANSPARENT)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        web.webChromeClient = WebChromeClient()
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else {
+                        request.deny()
+                    }
+                }
+            }
+        }
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
 
         val close = TextView(this)
@@ -325,7 +456,22 @@ class GlobeActivity : Activity() {
         root.addView(close, lp)
 
         setContentView(root)
+
+        // A câmera precisa estar liberada antes de carregar a página (gestos de mão)
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            loadPage()
+        } else {
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), 7)
+        }
+    }
+
+    private fun loadPage() {
         web.loadDataWithBaseURL("https://jarvis.local/", html, "text/html", "utf-8", null)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        if (code == 7) loadPage()
     }
 
     override fun onDestroy() {
