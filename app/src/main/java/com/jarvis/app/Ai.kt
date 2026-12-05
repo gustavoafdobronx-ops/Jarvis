@@ -85,10 +85,10 @@ object Ai {
                     history.add("user" to text)
                     history.add("model" to reply)
                     return reply
-                } catch (e: IOException) {
-                    return "Sem conexão com a IA, senhor."
+                } catch (e: IOException)   
+                                    return "Sem conexão com a IA, senhor. (${e.javaClass.simpleName}: ${e.message}) [$m]"
                 } catch (e: Exception) {
-                    return "Não entendi a resposta da IA, senhor."
+                                    return "Não entendi a resposta da IA, senhor. (${e.javaClass.simpleName}: ${e.message})"2
                 }
             }
         }
