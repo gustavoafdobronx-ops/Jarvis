@@ -239,6 +239,14 @@ class ListenService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun onDoubleClap() {
+        private fun onDoubleClap() {
+    if (!running) return
+    armedUntil = System.currentTimeMillis() + ARMED_MS
+    reactorActive(true)
+    val wake = onWake
+    if (wake != null) wake()
+    again(1200)
+        }
         if (!running) return
         armedUntil = System.currentTimeMillis() + ARMED_MS
         reactorActive(true)
