@@ -32,11 +32,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var msgs: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
-    private lateinit var reactor: ReactorView
+    private lateinit var reactor: OrbView
+    private lateinit var bg: View
     private lateinit var status: TextView
     private lateinit var clock: TextView
     private var density = 1f
-    private val idle = "OUVINDO · DIGA \"JARVIS\""
+    private val idle = "BATA 2 PALMAS · DIGA \"JARVIS\""
     private val cyan = Color.parseColor("#3de0ff")
     private val soft = Color.parseColor("#d8f6ff")
     private val dim = Color.parseColor("#7fd8ee")
@@ -73,6 +74,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             hud.animate().alpha(0f).setDuration(700).withEndAction {
                 hud.visibility = View.INVISIBLE
             }.start()
+            bg.animate().cancel()
+            bg.animate().alpha(0f).setDuration(700).withEndAction {
+                bg.visibility = View.INVISIBLE
+            }.start()
         }
     }
 
@@ -81,6 +86,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         hud.animate().cancel()
         hud.visibility = View.VISIBLE
         hud.animate().alpha(1f).setDuration(250).start()
+        bg.animate().cancel()
+        bg.visibility = View.VISIBLE
+        bg.animate().alpha(1f).setDuration(350).start()
         handler.postDelayed(sleep, 20000)
     }
 
@@ -124,7 +132,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         // Interface que acorda e dorme
         hud = LinearLayout(this)
         hud.orientation = LinearLayout.VERTICAL
-        hud.setBackgroundColor(Color.parseColor("#1a00060f"))
         hud.setPadding(p / 2, p / 2, p / 2, p / 2)
         hud.alpha = 0f
         hud.visibility = View.INVISIBLE
@@ -150,8 +157,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         top.addView(clock, LinearLayout.LayoutParams(-2, -2))
         hud.addView(top)
 
-        reactor = ReactorView(this, false)
-        val rp = LinearLayout.LayoutParams((260 * d).toInt(), (260 * d).toInt())
+        reactor = OrbView(this)
+        val rp = LinearLayout.LayoutParams((250 * d).toInt(), (250 * d).toInt())
         rp.gravity = Gravity.CENTER_HORIZONTAL
         rp.topMargin = p
         hud.addView(reactor, rp)
@@ -214,7 +221,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         bottom.addView(mic)
         root.addView(bottom)
 
-        setContentView(root)
+        // Fundo azul em tela cheia (só aparece quando o Jarvis acorda)
+        bg = View(this)
+        bg.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor("#1636e6"), Color.parseColor("#0c1fb0"), Color.parseColor("#050a45"))
+        )
+        bg.alpha = 0f
+        bg.visibility = View.INVISIBLE
+
+        val frame = FrameLayout(this)
+        frame.addView(bg, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(root, FrameLayout.LayoutParams(-1, -1))
+
+        setContentView(frame)
         handler.post(tick)
         tts = TextToSpeech(this, this)
     }
