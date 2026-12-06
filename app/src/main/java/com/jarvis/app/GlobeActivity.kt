@@ -492,7 +492,7 @@ class GlobeActivity : Activity() {
             }
 
             // Deixa a página usar o GPS (para sair da sua posição na rota)
-            override fun onGeolocationPermissionShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
                 val ok = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 callback.invoke(origin, ok, false)
             }
