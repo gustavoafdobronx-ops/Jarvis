@@ -357,7 +357,7 @@ class GlobeActivity : Activity() {
     (function spin() {
       if (!hold && !map.isMoving()) {
         var c = map.getCenter();
-        map.jumpTo({ center: [c.lng + 0.12, c.lat] });
+        map.jumpTo({ center: [c.lng + 0., c.lat] });
       }
       requestAnimationFrame(spin);
     })();
