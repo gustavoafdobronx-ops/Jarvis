@@ -15,7 +15,18 @@ class NotifService : NotificationListenerService() {
         @Volatile var ultima: Msg? = null
     }
 
+    private fun aviso(t: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(applicationContext, t, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onListenerConnected() {
+        aviso("Jarvis conectado às notificações")
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        aviso("Notif de: " + sbn.packageName)
         if (!sbn.packageName.startsWith("com.whatsapp")) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -25,10 +36,7 @@ class NotifService : NotificationListenerService() {
         if (quem == "WhatsApp") return
 
         ultima = Msg(quem, texto, sbn)
-
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(applicationContext, "Jarvis viu: $quem", Toast.LENGTH_LONG).show()
-        }
+        aviso("Jarvis viu: $quem")
         ListenService.speak("Mensagem de $quem, senhor.")
     }
 }
