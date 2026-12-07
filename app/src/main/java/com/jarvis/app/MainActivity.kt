@@ -1002,7 +1002,32 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, LifecycleOwner {
         wake()
         if (ttsReady) tts.speak(t, TextToSpeech.QUEUE_FLUSH, null, "m")
     }
+    private fun pickPhoto() {
+        val i = Intent(Intent.ACTION_GET_CONTENT)
+        i.type = "image/*"
+        startActivityForResult(i, 77)
+    }
 
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        if (req != 77 || res != RESULT_OK) return
+        val uri = data?.data ?: return
+
+        val desc = input.text.toString().trim().ifEmpty { "men's outfit" }
+        input.setText("")
+        val prompt = VideoHelper.buildPrompt(desc)
+
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("prompt", prompt))
+        Toast.makeText(this, "Prompt copiado! Cola no app de vídeo", Toast.LENGTH_LONG).show()
+
+        val i = Intent(Intent.ACTION_SEND)
+        i.type = "image/*"
+        i.putExtra(Intent.EXTRA_STREAM, uri)
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(i, "Abrir no app de vídeo"))
+    }
+    
     private fun send() {
         val t = input.text.toString().trim()
         input.setText("")
