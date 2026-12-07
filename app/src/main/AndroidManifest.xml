@@ -90,5 +90,14 @@
                 android:resource="@xml/whatsapp_send_service" />
         </service>
     </application>
+    <service
+    android:name=".NotifService"
+    android:label="Jarvis"
+    android:exported="true"
+    android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+    <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+    </intent-filter>
+</service>
 
 </manifest>
