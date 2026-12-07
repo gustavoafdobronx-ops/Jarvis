@@ -1,8 +1,11 @@
 package com.jarvis.app
 
 import android.app.Notification
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.widget.Toast
 
 class NotifService : NotificationListenerService() {
 
@@ -21,10 +24,11 @@ class NotifService : NotificationListenerService() {
         val texto = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: return
         if (quem == "WhatsApp") return
 
-        val antes = ultima
-        if (antes != null && antes.quem == quem && antes.texto == texto) return
-
         ultima = Msg(quem, texto, sbn)
+
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(applicationContext, "Jarvis viu: $quem", Toast.LENGTH_LONG).show()
+        }
         ListenService.speak("Mensagem de $quem, senhor.")
     }
 }
