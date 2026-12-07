@@ -694,6 +694,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, LifecycleOwner {
         mic.layoutParams = mlp
         mic.setOnClickListener { wakeMic() }
         bottom.addView(mic)
+                val vid = circle("🎬", 64, d)
+        val vlp = LinearLayout.LayoutParams((64 * d).toInt(), (64 * d).toInt())
+        vlp.leftMargin = (8 * d).toInt()
+        vid.layoutParams = vlp
+        vid.setOnClickListener { pickPhoto() }
+        bottom.addView(vid)
         root.addView(bottom)
         bottomBar = bottom
         showLocked(true)
